@@ -13,6 +13,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const String apiBaseUrl = 'https://daily-bibleverse-api.onrender.com/';
 const String backgroundAssetPrefix = 'assets/backgrounds/';
+const MethodChannel downloadsChannel = MethodChannel(
+  'prabhatha_vachanam/downloads',
+);
 
 void main() {
   runApp(const PrabhathaVachanamApp());
@@ -96,6 +99,7 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     _loadFavorites();
     _loadDailyVerse();
+    _loadRandomVerse();
   }
 
   @override
@@ -298,13 +302,21 @@ class _HomePageState extends State<HomePage> {
 
     try {
       final imageBytes = await _captureVerseImage(key);
-      final file = await _writeVerseImageFile(imageBytes, verse);
+      final savedPath = Platform.isAndroid
+          ? await _saveVerseImageToDownloads(imageBytes)
+          : (await _writeVerseImageFile(imageBytes, verse)).path;
 
       if (!mounted) {
         return;
       }
 
-      _showMessage('Saved image to ${file.path}');
+      _showMessage('Saved image to $savedPath');
+    } on PlatformException catch (error) {
+      if (error.code == 'storage_permission_denied') {
+        _showMessage('Storage permission is needed to save this image.');
+      } else {
+        _showMessage('Could not save this verse image.');
+      }
     } catch (_) {
       _showMessage('Could not save this verse image.');
     } finally {
@@ -312,6 +324,20 @@ class _HomePageState extends State<HomePage> {
         setState(() => _isSavingImage = false);
       }
     }
+  }
+
+  Future<String> _saveVerseImageToDownloads(Uint8List imageBytes) async {
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final savedPath = await downloadsChannel.invokeMethod<String>(
+      'saveImage',
+      {'fileName': 'vachanam_$timestamp.png', 'bytes': imageBytes},
+    );
+
+    if (savedPath == null || savedPath.isEmpty) {
+      throw StateError('Android did not return a saved image path.');
+    }
+
+    return savedPath;
   }
 
   Future<Uint8List> _captureVerseImage(GlobalKey key) async {

@@ -1,5 +1,5 @@
 name: prabhatha_vachanam
-description: "A new Flutter project."
+description: "Daily Bible verses in Malayalam language. This app provides users with daily Bible verses in Malayalam, allowing them to stay connected with their faith and find inspiration throughout the day."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
