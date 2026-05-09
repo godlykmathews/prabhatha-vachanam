@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -453,7 +454,8 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                   ),
-                  FilledButton.tonalIcon(
+                  IconButton.filled(
+                    tooltip: 'Open random verse',
                     onPressed: _isRandomLoading ? null : _loadRandomVerse,
                     icon: _isRandomLoading
                         ? SizedBox(
@@ -464,8 +466,11 @@ class _HomePageState extends State<HomePage> {
                               color: colorScheme.onSecondaryContainer,
                             ),
                           )
-                        : const Icon(Icons.door_front_door_outlined),
-                    label: const Text('Open'),
+                        : SvgPicture.asset(
+                            'assets/icons/bible-icon.svg',
+                            width: 24,
+                            height: 24,
+                          ),
                   ),
                 ],
               ),
