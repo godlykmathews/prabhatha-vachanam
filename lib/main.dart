@@ -1,9 +1,15 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const String apiBaseUrl = 'https://daily-bibleverse-api.onrender.com/';
 const String backgroundAssetPrefix = 'assets/backgrounds/';
@@ -68,21 +74,27 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   final VerseApi _api = VerseApi();
+  final FavoriteVerseStore _favoriteStore = FavoriteVerseStore();
   final Random _random = Random();
+  final GlobalKey _dailyCardKey = GlobalKey();
+  final GlobalKey _randomCardKey = GlobalKey();
 
   Verse? _dailyVerse;
   Verse? _randomVerse;
   String? _dailyBackground;
   String? _randomBackground;
+  List<FavoriteVerse> _favorites = const [];
   List<String> _backgrounds = const [];
   bool _isDailyLoading = true;
   bool _isRandomLoading = false;
+  bool _isSavingImage = false;
   String? _dailyError;
   String? _randomError;
 
   @override
   void initState() {
     super.initState();
+    _loadFavorites();
     _loadDailyVerse();
   }
 
@@ -163,6 +175,16 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  Future<void> _loadFavorites() async {
+    final favorites = await _favoriteStore.load();
+
+    if (!mounted) {
+      return;
+    }
+
+    setState(() => _favorites = favorites);
+  }
+
   Future<void> _loadRandomVerse() async {
     setState(() {
       _isRandomLoading = true;
@@ -206,6 +228,140 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  void _openFavorites() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => FavoritesPage(favorites: _favorites),
+      ),
+    );
+  }
+
+  bool _isFavorite(Verse? verse) {
+    if (verse == null) {
+      return false;
+    }
+
+    return _favorites.any(
+      (favorite) => favorite.id == FavoriteVerse.idFor(verse),
+    );
+  }
+
+  Future<void> _toggleFavorite(Verse? verse, String? backgroundAsset) async {
+    if (verse == null) {
+      return;
+    }
+
+    final favorite = FavoriteVerse.fromVerse(
+      verse,
+      backgroundAsset: backgroundAsset,
+    );
+    final exists = _favorites.any((item) => item.id == favorite.id);
+    final updated = exists
+        ? _favorites.where((item) => item.id != favorite.id).toList()
+        : [favorite, ..._favorites];
+
+    await _favoriteStore.save(updated);
+
+    if (!mounted) {
+      return;
+    }
+
+    setState(() => _favorites = updated);
+    _showMessage(
+      exists ? 'Removed from loved verses.' : 'Saved to loved verses.',
+    );
+  }
+
+  Future<void> _shareVerseImage(GlobalKey key, Verse? verse) async {
+    if (verse == null) {
+      return;
+    }
+
+    try {
+      final imageBytes = await _captureVerseImage(key);
+      final file = await _writeVerseImageFile(imageBytes, verse);
+
+      await Share.shareXFiles([
+        XFile(file.path, mimeType: 'image/png'),
+      ], text: '${verse.verse}\n${verse.reference}');
+    } catch (_) {
+      _showMessage('Could not share this verse image.');
+    }
+  }
+
+  Future<void> _saveVerseImage(GlobalKey key, Verse? verse) async {
+    if (verse == null || _isSavingImage) {
+      return;
+    }
+
+    setState(() => _isSavingImage = true);
+
+    try {
+      final imageBytes = await _captureVerseImage(key);
+      final file = await _writeVerseImageFile(imageBytes, verse);
+
+      if (!mounted) {
+        return;
+      }
+
+      _showMessage('Saved image to ${file.path}');
+    } catch (_) {
+      _showMessage('Could not save this verse image.');
+    } finally {
+      if (mounted) {
+        setState(() => _isSavingImage = false);
+      }
+    }
+  }
+
+  Future<Uint8List> _captureVerseImage(GlobalKey key) async {
+    final context = key.currentContext;
+    if (context == null) {
+      throw StateError('Verse card is not ready yet.');
+    }
+
+    final boundary = context.findRenderObject() as RenderRepaintBoundary?;
+    if (boundary == null) {
+      throw StateError('Verse card cannot be captured.');
+    }
+
+    final pixelRatio = MediaQuery.devicePixelRatioOf(context).clamp(2.0, 3.0);
+
+    await WidgetsBinding.instance.endOfFrame;
+
+    final image = await boundary.toImage(pixelRatio: pixelRatio);
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+
+    if (byteData == null) {
+      throw StateError('Could not create image bytes.');
+    }
+
+    return byteData.buffer.asUint8List();
+  }
+
+  Future<File> _writeVerseImageFile(Uint8List imageBytes, Verse verse) async {
+    final directory = await getApplicationDocumentsDirectory();
+    final verseImagesDirectory = Directory('${directory.path}/verse_images');
+
+    if (!await verseImagesDirectory.exists()) {
+      await verseImagesDirectory.create(recursive: true);
+    }
+
+    final timestamp = DateTime.now().millisecondsSinceEpoch;
+    final file = File('${verseImagesDirectory.path}/verse_$timestamp.png');
+    return file.writeAsBytes(imageBytes, flush: true);
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) {
+      return;
+    }
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
@@ -215,6 +371,15 @@ class _HomePageState extends State<HomePage> {
         title: const Text('Prabhatha Vachanam'),
         centerTitle: false,
         actions: [
+          IconButton(
+            tooltip: 'Loved verses',
+            onPressed: _openFavorites,
+            icon: Badge.count(
+              count: _favorites.length,
+              isLabelVisible: _favorites.isNotEmpty,
+              child: const Icon(Icons.favorite_outline, size: 22),
+            ),
+          ),
           IconButton(
             tooltip: 'Settings',
             onPressed: _openSettings,
@@ -236,13 +401,20 @@ class _HomePageState extends State<HomePage> {
                 ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 12),
-              VerseCard(
+              VerseCardWithActions(
+                repaintKey: _dailyCardKey,
                 title: 'Today\'s Verse',
                 verse: _dailyVerse,
                 backgroundAsset: _dailyBackground,
                 isLoading: _isDailyLoading,
                 errorMessage: _dailyError,
+                isFavorite: _isFavorite(_dailyVerse),
+                isSaving: _isSavingImage,
                 onRetry: _loadDailyVerse,
+                onFavorite: () =>
+                    _toggleFavorite(_dailyVerse, _dailyBackground),
+                onShare: () => _shareVerseImage(_dailyCardKey, _dailyVerse),
+                onSave: () => _saveVerseImage(_dailyCardKey, _dailyVerse),
               ),
               const SizedBox(height: 28),
               Row(
@@ -272,7 +444,8 @@ class _HomePageState extends State<HomePage> {
                 ],
               ),
               const SizedBox(height: 12),
-              VerseCard(
+              VerseCardWithActions(
+                repaintKey: _randomCardKey,
                 title: 'A Word For You',
                 verse: _randomVerse,
                 backgroundAsset: _randomBackground,
@@ -280,7 +453,13 @@ class _HomePageState extends State<HomePage> {
                 errorMessage: _randomError,
                 emptyMessage: 'Tap the cube to receive a random verse.',
                 compactWhenEmpty: true,
+                isFavorite: _isFavorite(_randomVerse),
+                isSaving: _isSavingImage,
                 onRetry: _loadRandomVerse,
+                onFavorite: () =>
+                    _toggleFavorite(_randomVerse, _randomBackground),
+                onShare: () => _shareVerseImage(_randomCardKey, _randomVerse),
+                onSave: () => _saveVerseImage(_randomCardKey, _randomVerse),
               ),
             ],
           ),
@@ -336,6 +515,169 @@ class SettingsPage extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class FavoritesPage extends StatelessWidget {
+  const FavoritesPage({super.key, required this.favorites});
+
+  final List<FavoriteVerse> favorites;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Loved Verses')),
+      body: favorites.isEmpty
+          ? const Center(
+              child: Text(
+                'Loved verses will appear here.',
+                textAlign: TextAlign.center,
+              ),
+            )
+          : ListView.separated(
+              padding: const EdgeInsets.all(16),
+              itemBuilder: (context, index) {
+                final favorite = favorites[index];
+
+                return ListTile(
+                  leading: const Icon(Icons.favorite),
+                  title: Text(
+                    favorite.reference,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(
+                    favorite.verse,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            FavoriteVerseImagePage(favorite: favorite),
+                      ),
+                    );
+                  },
+                );
+              },
+              separatorBuilder: (context, index) => const Divider(height: 1),
+              itemCount: favorites.length,
+            ),
+    );
+  }
+}
+
+class FavoriteVerseImagePage extends StatelessWidget {
+  const FavoriteVerseImagePage({super.key, required this.favorite});
+
+  final FavoriteVerse favorite;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(favorite.reference)),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            VerseCard(
+              title: 'Loved Verse',
+              verse: favorite.toVerse(),
+              backgroundAsset: favorite.backgroundAsset,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class VerseCardWithActions extends StatelessWidget {
+  const VerseCardWithActions({
+    super.key,
+    required this.repaintKey,
+    required this.title,
+    required this.verse,
+    required this.backgroundAsset,
+    required this.isFavorite,
+    required this.onFavorite,
+    required this.onShare,
+    required this.onSave,
+    this.isLoading = false,
+    this.isSaving = false,
+    this.errorMessage,
+    this.emptyMessage = 'Verse will appear here.',
+    this.compactWhenEmpty = false,
+    this.onRetry,
+  });
+
+  final GlobalKey repaintKey;
+  final String title;
+  final Verse? verse;
+  final String? backgroundAsset;
+  final bool isFavorite;
+  final bool isLoading;
+  final bool isSaving;
+  final String? errorMessage;
+  final String emptyMessage;
+  final bool compactWhenEmpty;
+  final VoidCallback? onRetry;
+  final VoidCallback onFavorite;
+  final VoidCallback onShare;
+  final VoidCallback onSave;
+
+  @override
+  Widget build(BuildContext context) {
+    final canUseVerse = verse != null && !isLoading && errorMessage == null;
+
+    return Column(
+      children: [
+        RepaintBoundary(
+          key: repaintKey,
+          child: VerseCard(
+            title: title,
+            verse: verse,
+            backgroundAsset: backgroundAsset,
+            isLoading: isLoading,
+            errorMessage: errorMessage,
+            emptyMessage: emptyMessage,
+            compactWhenEmpty: compactWhenEmpty,
+            onRetry: onRetry,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            IconButton.filledTonal(
+              tooltip: isFavorite ? 'Remove from loved verses' : 'Love verse',
+              onPressed: canUseVerse ? onFavorite : null,
+              icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filledTonal(
+              tooltip: 'Share verse image',
+              onPressed: canUseVerse ? onShare : null,
+              icon: const Icon(Icons.share_outlined),
+            ),
+            const SizedBox(width: 8),
+            IconButton.filledTonal(
+              tooltip: 'Save verse image',
+              onPressed: canUseVerse && !isSaving ? onSave : null,
+              icon: isSaving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.download_outlined),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -584,11 +926,96 @@ class Verse {
   final String? date;
 
   factory Verse.fromJson(Map<String, dynamic> json) {
+    final verse = json['verse'] as String? ?? '';
+    final reference = json['reference'] as String? ?? '';
+
+    if (verse.trim().isEmpty || reference.trim().isEmpty) {
+      throw const FormatException('Verse response is missing required fields.');
+    }
+
     return Verse(
       date: json['date'] as String?,
+      verse: verse,
+      reference: reference,
+    );
+  }
+}
+
+class FavoriteVerse {
+  const FavoriteVerse({
+    required this.id,
+    required this.verse,
+    required this.reference,
+    this.date,
+    this.backgroundAsset,
+  });
+
+  final String id;
+  final String verse;
+  final String reference;
+  final String? date;
+  final String? backgroundAsset;
+
+  static String idFor(Verse verse) {
+    return '${verse.reference.trim()}|${verse.verse.trim()}';
+  }
+
+  factory FavoriteVerse.fromVerse(Verse verse, {String? backgroundAsset}) {
+    return FavoriteVerse(
+      id: idFor(verse),
+      verse: verse.verse,
+      reference: verse.reference,
+      date: verse.date,
+      backgroundAsset: backgroundAsset,
+    );
+  }
+
+  factory FavoriteVerse.fromJson(Map<String, dynamic> json) {
+    return FavoriteVerse(
+      id: json['id'] as String? ?? '',
       verse: json['verse'] as String? ?? '',
       reference: json['reference'] as String? ?? '',
+      date: json['date'] as String?,
+      backgroundAsset: json['backgroundAsset'] as String?,
     );
+  }
+
+  Verse toVerse() {
+    return Verse(verse: verse, reference: reference, date: date);
+  }
+
+  Map<String, dynamic> toJson() {
+    return {
+      'id': id,
+      'verse': verse,
+      'reference': reference,
+      'date': date,
+      'backgroundAsset': backgroundAsset,
+    };
+  }
+}
+
+class FavoriteVerseStore {
+  static const String _storageKey = 'favorite_verses';
+
+  Future<List<FavoriteVerse>> load() async {
+    final preferences = await SharedPreferences.getInstance();
+    final values = preferences.getStringList(_storageKey) ?? const [];
+
+    return values
+        .map((value) => jsonDecode(value) as Map<String, dynamic>)
+        .map(FavoriteVerse.fromJson)
+        .where((favorite) => favorite.id.isNotEmpty)
+        .toList();
+  }
+
+  Future<void> save(List<FavoriteVerse> favorites) async {
+    final preferences = await SharedPreferences.getInstance();
+    final values = favorites
+        .map((favorite) => jsonEncode(favorite.toJson()))
+        .toList();
+
+    await preferences.setStringList(_storageKey, values);
   }
 }
 
@@ -606,13 +1033,19 @@ class VerseApi {
   }
 
   Future<Verse> _fetch(Uri uri) async {
-    final response = await _client.get(uri);
+    final response = await _client
+        .get(uri)
+        .timeout(const Duration(seconds: 20));
 
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception('Request failed with status ${response.statusCode}');
     }
 
-    final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    final decoded = jsonDecode(response.body);
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Verse response must be a JSON object.');
+    }
+
     return Verse.fromJson(decoded);
   }
 }

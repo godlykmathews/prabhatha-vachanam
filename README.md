@@ -1,17 +1,51 @@
-# prabhatha_vachanam
+# Prabhatha Vachanam
 
-A new Flutter project.
+A single-page Flutter Bible verse app with a daily verse, random verse generator, loved verses, and shareable verse images.
 
-## Getting Started
+## Features
 
-This project is a starting point for a Flutter application.
+- Fetches the daily verse from `https://daily-bibleverse-api.onrender.com/daily`
+- Fetches a random verse from `https://daily-bibleverse-api.onrender.com/`
+- Shows every verse over a randomly selected local background image
+- Uses a dark overlay so verse text stays readable
+- Love button stores verses locally on the phone
+- Top app bar love button opens saved verses as a reference list
+- Tapping a saved verse opens it again as an image card
+- Share button exports the verse card image to social apps
+- Download button saves the verse card image to app storage
+- Settings page supports light and dark mode
 
-A few resources to get you started if this is your first Flutter project:
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+```bash
+flutter pub get
+```
+
+Then restart the app.
+
+## Setup
+
+Install dependencies:
+
+```bash
+flutter pub get
+```
+
+Run the app:
+
+```bash
+flutter run
+```
+
+Run checks:
+
+```bash
+flutter analyze
+flutter test
+```
+
+Build Android debug APK:
+
+```bash
+flutter build apk --debug
+```
